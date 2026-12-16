@@ -1,0 +1,21 @@
+# G5 preregistration draft — 2026-12-16
+
+Status: proposed, not authorized; no real model requests. Freeze final provider/model revision, parameters, manifests, evaluator and monetary cap before execution. Any changes after observing results invalidate the confirmatory interpretation.
+
+## Pilot design
+
+Use the 25 fixed Arena Lite v1.0.0 task IDs, 4 attempts per task in each arm, 100 per arm (200 total). A = verified official OpenCode 2.4.3 headless, B = identical plus verified upstream Nomos 4.39.1 plugin and declared governance configuration. No other modifications. GLM-5.3 is first candidate because the public signal is concentrated there; choose only if identical version and provider can be pinned, cost authorized, and legitimate access is available. Otherwise do not substitute a favorable model retrospectively. The model is selected based on historic external observations; this pilot is not independent validation of broad cross-model efficacy.
+
+Assign four trial pairs per task; randomize A-first/B-first with balance within task and a committed seed. Use fresh identical disposable workspaces and clean sessions, independent evaluators outside agent access, same task instructions and tools, time and token budget, effort, model/proxy, network/OS limits, hardware and provider. Do not use oracle solutions. Capture actual artifact digests, config hashes, model response IDs, request usage, events, exit codes, wall time, evaluator outcomes, interventions, integrity flags and provider billing records. Nomos-specific context and tool feedback are the treatment; do not inadvertently add other differences. Do not treat cached prompt/token costs as equal by assumption; use a balanced schedule and observed usage.
+
+## Proposed thresholds (investigator-selected, not yet frozen)
+
+Primary effect: adjusted absolute success rate B minus A. Material advantage: at least +5 percentage points and task-clustered one-sided 95% lower confidence bound above zero; alternatively timeout reduction at least 10 percentage points with one-sided lower confidence bound on A-minus-B above zero and success noninferiority (one-sided lower bound on B-minus-A above -3 points). Require economic ratio (total paid inference cost/success B divided by A) at most 1.10, complete accounting, and no material safety or integrity regression; report uncertainty for cost and duration. No success in a denominator means undefined/infinite cost per success, not zero. Report raw and integrity-adjusted outcomes; timeouts count as failures. No post hoc exclusion of hard tasks. An infrastructure fault must be independently classified, logged and handled symmetrically; if a pair cannot be restored under the predeclared retry policy, report all-attempt and complete-pair sensitivity analyses.
+
+Inference: task is the resampling cluster; use paired task-level bootstrap with fixed seed, 10,000 replicates and percentile bounds, retaining all attempts within a sampled task. Report exact counts and paired differences; do not treat 100 repeated trials as 100 independent tasks. This fixed pilot is likely underpowered for a 5-point effect, particularly with only 25 clusters; inconclusive is an allowed decision. No automatic sample enlargement or favorable model selection. A separate confirmatory design may be proposed only if the pilot's information warrants its cost, with a fresh preregistration and authorization.
+
+## Spend and stop
+
+No provider/model chosen or price approved. Before starting, calculate hard per-trial request/time/output limits, verify provider treatment of reasoning/cache tokens, input caps and billing units, set a global hard monetary cap and reject any run without sufficient authorized remaining budget. Do not rely on Arena costs or treat omitted reasoning as zero. Stop on cap, integrity breach, inability to maintain identical conditions, missing accounting, or protocol violation; record partial results and do not reinterpret a truncated pilot as definitive. No efficacy peeking or early success claim. No G6 unless material incremental benefit; no G7 unless measurable distribution or SDK reduction is necessary. No production merge.
+
+G5 execution requires G0-G4 evidence review plus explicit budget authorization. This document is a draft proposal, not an approval.
