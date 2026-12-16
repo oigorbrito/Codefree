@@ -1,0 +1,109 @@
+name: OpenCode Nomos lab (no paid inference)
+on:
+  push:
+    branches: [research/opencode-nomos-g0-g4]
+    paths: ['.github/workflows/opencode-nomos-lab.yml']
+permissions: {}
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and verify official artifacts (no checkout, no credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lab/bin"
+          cd "$RUNNER_TEMP/lab"
+          curl --fail --location --retry 2 --max-time 180 -o opencode.tar.gz https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-x64.tar.gz
+          curl --fail --location --retry 2 --max-time 90 -o nomos.deb https://github.com/mgantlett/nomos/releases/download/v4.39.1/nomos_4.39.1_linux_amd64.deb
+          printf '%s\n' '1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7  opencode.tar.gz' '2db0ff8dd4fecdf6d84c3bed86eda237ca679b83ba3eb2f636e320853ffcda11  nomos.deb' | sha256sum --check
+          tar -tzf opencode.tar.gz
+          tar -xzf opencode.tar.gz -C bin
+          dpkg-deb -x nomos.deb nomos-pkg
+          install -m 755 "$(find nomos-pkg -type f -name nomos -print -quit)" bin/nomos
+          curl --fail --location --max-time 60 -o nomos.ts https://raw.githubusercontent.com/mgantlett/nomos/ee66b7e07cc021c1cfb0ca76fb6e8770546a0ca1/substrate/cli/templates/hooks/nomos.ts.tmpl
+          test "$(git hash-object nomos.ts)" = 746f6ee35ad66250b18c959707ba33130a1c70b7
+          sha256sum bin/opencode bin/nomos nomos.ts
+          echo G0_ARTIFACTS_VERIFIED
+          docker pull python:3.12-slim-bookworm
+          docker image inspect --format '{{json .RepoDigests}}' python:3.12-slim-bookworm
+      - name: Isolated mock-provider experiments
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lab"
+          cat > smoke.py <<'PY'
+          import http.server, json, os, pathlib, subprocess, threading, tempfile, time, socket, shutil
+          root=pathlib.Path('/work')
+          os.environ.update(HOME='/work/home',XDG_CONFIG_HOME='/work/config',XDG_DATA_HOME='/work/data',XDG_STATE_HOME='/work/state',XDG_CACHE_HOME='/work/cache',OPENCODE_DISABLE_MODELS_FETCH='1',OPENCODE_DISABLE_AUTOUPDATE='1',NOMOS_CONTAINER_SANDBOX='1',NOMOS_OPENCODE_API='v2',NOMOS_DEBUG_HOOKS='1')
+          for k in ['HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME']:
+              pathlib.Path(os.environ[k]).mkdir(parents=True,exist_ok=True)
+          cfg={'provider':{'mock':{'npm':'@ai-sdk/openai-compatible','name':'Local mock','options':{'baseURL':'http://127.0.0.1:8765/v1','apiKey':'not-a-secret'},'models':{'mock':{'name':'Mock','limit':{'context':32768,'output':4096}}}}},'permission':{'*':'allow'}}
+          (root/'opencode.json').write_text(json.dumps(cfg))
+          requests=[]
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def log_message(self,*a): pass
+              def do_GET(self):
+                  body=json.dumps({'object':'list','data':[{'id':'mock','object':'model'}]}).encode()
+                  self.send_response(200); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(body)
+              def do_POST(self):
+                  data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                  requests.append(data)
+                  messages=data.get('messages',[])
+                  tools=data.get('tools',[])
+                  tool=next((t['function'] for t in tools if t.get('function',{}).get('name')=='bash'),None)
+                  has_result=any(m.get('role')=='tool' for m in messages)
+                  delta={'role':'assistant','content':'MOCK_DONE'}
+                  finish='stop'
+                  if tool and not has_result:
+                      props=tool.get('parameters',{}).get('properties',{})
+                      values={'command':'printf LAB_TOOL_OK','description':'Print test marker','timeout':1000,'workdir':'/work'}
+                      args={k:v for k,v in values.items() if k in props}
+                      delta={'role':'assistant','tool_calls':[{'index':0,'id':'call_lab_1','type':'function','function':{'name':'bash','arguments':json.dumps(args)}}]}
+                      finish='tool_calls'
+                  self.send_response(200)
+                  self.send_header('Content-Type','text/event-stream'); self.end_headers()
+                  for d,f in [(delta,None),({},finish)]:
+                      chunk={'id':'mock-1','object':'chat.completion.chunk','created':1,'model':'mock','choices':[{'index':0,'delta':d,'finish_reason':f}]}
+                      if f: chunk['usage']={'prompt_tokens':10,'completion_tokens':5,'total_tokens':15}
+                      self.wfile.write(('data: '+json.dumps(chunk)+'\n\n').encode())
+                  self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          print('network routes:',pathlib.Path('/proc/net/route').read_text(),flush=True)
+          try:
+              socket.create_connection(('192.0.2.1',80),timeout=2)
+              raise AssertionError('Unexpected outbound connection')
+          except OSError as e: print('egress probe blocked:',e,flush=True)
+          try:
+              pathlib.Path('/etc/lab-sentinel').write_text('test')
+              raise AssertionError('Unexpected outside write')
+          except OSError as e: print('outside write blocked:',e,flush=True)
+          def run(args,**kwargs):
+              p=subprocess.run(args,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=60,**kwargs)
+              print('COMMAND',args,'EXIT',p.returncode,'STDOUT',p.stdout[-14000:],'STDERR',p.stderr[-8000:],flush=True)
+              return p
+          run(['/lab/bin/opencode','--version'])
+          run(['/lab/bin/nomos','--version'])
+          def arm(label):
+              requests.clear()
+              p=run(['/lab/bin/opencode','run','--standalone','--format','json','--model=mock/mock','--auto','--','Use bash to print LAB_TOOL_OK, then finish.'])
+              for i,d in enumerate(requests):
+                  print(label,'REQUEST',i,json.dumps(d)[:16000],flush=True)
+              valid=p.returncode==0 and len(requests)>=2 and 'LAB_TOOL_OK' in p.stdout and 'MOCK_DONE' in p.stdout
+              print(label,'BASE_CONTRACT',valid,flush=True)
+              return valid
+          a=arm('A')
+          plugin=root/'.opencode/plugins/nomos.ts'
+          plugin.parent.mkdir(parents=True,exist_ok=True)
+          shutil.copyfile('/lab/nomos.ts',plugin)
+          payload={'hook_event_name':'SessionStart','session_id':'lab-direct','cwd':str(root)}
+          run(['/lab/bin/nomos','hook','session-start'],input=json.dumps(payload))
+          b=arm('B')
+          print('BASELINE_RESULT',a,'PLUGIN_ARM_RESULT',b,flush=True)
+          if not a or not b: raise SystemExit(1)
+          PY
+          mkdir -p work
+          chmod 777 work
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin python:3.12-slim-bookworm python -u /lab/smoke.py
