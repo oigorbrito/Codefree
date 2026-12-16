@@ -1,0 +1,56 @@
+name: Arena delivery regression (Latitude original task, synthetic provider)
+on:
+  push:
+    branches: [implementation/arena-reference]
+    paths:
+      - 'reference/adapter/check_latitude_regression.py'
+      - 'reference/local/codefree-container'
+      - '.github/workflows/arena-latitude-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.repository == 'oigorbrito/Codefree' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: reference
+      - name: Prepare exact task, Harbor candidate and verified binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.27.0 https://github.com/harbor-framework/harbor.git "$RUNNER_TEMP/harbor"
+          test "$(git -C "$RUNNER_TEMP/harbor" rev-parse HEAD)" = 96c86af3bc6d7e92f21fc771d21273be4714c8e9
+          if ! command -v uv >/dev/null; then python3 -m pip install --user uv==0.13.5; fi
+          uv sync --project "$RUNNER_TEMP/harbor" --frozen --no-dev
+          bash reference/bootstrap.sh
+          mkdir -p "$RUNNER_TEMP/isolated-home" "$RUNNER_TEMP/latitude/workspace/src"
+          base=https://raw.githubusercontent.com/latitude-dev/coding-agent-benchmark/cd28f3965d4d9d2fc9a49faca573f16b5102b488/tasks/01-interval-merge
+          cd "$RUNNER_TEMP/latitude"
+          for f in prompt.md workspace/package.json workspace/intervals.test.js workspace/src/intervals.js; do
+            curl -fsSL "$base/$f" -o "$f"
+          done
+          test "$(git hash-object prompt.md)" = ad85478228785b4eb4fc445c1a17e19659ec4e9c
+          test "$(git hash-object workspace/package.json)" = a24fe9d9403d5c3c4bc2ccef501c041042bff795
+          test "$(git hash-object workspace/intervals.test.js)" = 9199a1d8cdf94c4def09369fc5d3e8e8fc7546dd
+          test "$(git hash-object workspace/src/intervals.js)" = 34fbe86d715c0dd3a3c7e14d80dee8b461500d99
+      - name: Check candidate container transport without inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n reference/local/codefree-container
+          base="$RUNNER_TEMP/isolated-home/.local/share/codefree"
+          mkdir -p "$base/releases/2.4.3-4.39.1/bin" "$base/profile/config/opencode/plugins"
+          cp reference/runtime/bin/* "$base/releases/2.4.3-4.39.1/bin/"
+          cp reference/plugin/nomos.ts "$base/profile/config/opencode/plugins/nomos.ts"
+          launcher="$PWD/reference/local/codefree-container"
+          cd "$RUNNER_TEMP/latitude/workspace"
+          HOME="$RUNNER_TEMP/isolated-home" bash "$launcher" --check
+      - name: Run original adapter on exact original task with offline scripted model
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/isolated-home" LANG=C.UTF-8 "$RUNNER_TEMP/harbor/.venv/bin/python" reference/adapter/check_latitude_regression.py "$RUNNER_TEMP/harbor" "$PWD/reference/runtime/bin" "$RUNNER_TEMP/latitude"

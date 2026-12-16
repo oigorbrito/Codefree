@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Candidate local container transport. NOT the original Harbor adapter.
+# Use only on a trusted, disposable task directory. Never enable container policy on the host.
+set -euo pipefail
+umask 077
+die() { printf '%s\n' "$*" >&2; exit 1; }
+root="$HOME/.local/share/codefree"
+bin="$root/releases/2.4.3-4.39.1/bin"
+profile="$root/profile"
+workspace="$(pwd -P)"
+image='node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31'
+mode="${1:-}"
+case "$mode" in
+  --check|--stats) [[ $# == 1 ]] || die "Unexpected arguments";;
+  run) [[ $# == 4 && "$2" == --reuse-profile ]] || die 'Usage: codefree-container run --reuse-profile SECONDS PROMPT';;
+  *) die 'Usage: codefree-container --check | --stats | run --reuse-profile SECONDS PROMPT';;
+esac
+[[ "$(id -u)" != 0 ]] || die 'Run as the normal local user, not root.'
+[[ -x "$bin/opencode" && -x "$bin/nomos" ]] || die 'Pinned CODEFREE distribution not installed.'
+plugin="$profile/config/opencode/plugins/nomos.ts"
+[[ -f "$plugin" && "$(git hash-object "$plugin")" == 746f6ee35ad66250b18c959707ba33130a1c70b7 ]] || die 'Pinned hook missing or altered; use the original installer.'
+command -v docker >/dev/null || die 'Docker is required; refusing to enable container policy on the host.'
+docker info --format '{{.OSType}}/{{.Architecture}}' | grep -Eq '^linux/(x86_64|amd64)$' || die 'A Linux x86-64 Docker daemon is required.'
+# Do not bind the entire home, profile parent, host root, drives or system paths.
+case "$workspace" in /|"$HOME"|/home|/root|/tmp|/var|/etc|/usr|/mnt|/mnt/[a-z]) die 'Select a dedicated task directory.';; esac
+case "$root/" in "$workspace/"*) die 'Workspace must not contain the CODEFREE installation/profile.';; esac
+case "$workspace/" in "$root/"*) die 'Workspace must not be inside the CODEFREE installation/profile.';; esac
+[[ "$workspace" != *,* && "$profile" != *,* && "$bin" != *,* ]] || die 'Docker bind paths must not contain commas.'
+[[ ! -f "$workspace/.git" ]] || die 'Use an independent checkout, not a linked Git worktree.'
+mkdir -p "$profile/home" "$profile/cache" "$profile/state" "$profile/data"
+# No host environment credentials, SSH agent, Docker socket, home or privileged mode.
+# The explicit --reuse-profile flag permits the existing OAuth and local OpenCode data to be mounted.
+budget=180
+network=none
+if [[ "$mode" == run ]]; then
+  budget="$3"
+  [[ "$budget" =~ ^[1-9][0-9]{0,4}$ ]] || die 'Specify a positive wall-clock budget in seconds.'
+  (( budget <= 3600 )) || die 'Maximum supported session budget: 3600 seconds.'
+  [[ -n "$4" ]] || die 'Prompt must be nonempty.'
+  network=bridge
+fi
+docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image"
+temp="$(mktemp -d)"
+trap 'if [[ -s "$temp/cid" ]]; then docker rm -f "$(cat "$temp/cid")" >/dev/null 2>&1 || :; fi; rm -rf -- "$temp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+args=(--rm --init --cidfile "$temp/cid" --platform linux/amd64 --user "$(id -u):$(id -g)" --cap-drop ALL
+      --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777
+      --pids-limit 512 --network "$network"
+      --mount "type=bind,src=$workspace,dst=/workspace"
+      --mount "type=bind,src=$bin,dst=/codefree-bin,readonly"
+      --mount "type=bind,src=$profile,dst=/profile"
+      --workdir /workspace --env HOME=/profile/home
+      --env XDG_CONFIG_HOME=/profile/config --env XDG_DATA_HOME=/profile/data
+      --env XDG_STATE_HOME=/profile/state --env XDG_CACHE_HOME=/profile/cache
+      --env PATH=/codefree-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      --env NOMOS_CONTAINER_SANDBOX=1 --env OPENCODE_FAKE_VCS=git
+      --env NOMOS_BUDGET_SECONDS="$budget" --env NOMOS_BUDGET_WARN_PCT=65 --env NOMOS_BUDGET_CRIT_PCT=80
+      --entrypoint /bin/bash)
+if [[ "$mode" == --check ]]; then
+  docker run "${args[@]}" "$image" -euc '
+    test "$NOMOS_CONTAINER_SANDBOX" = 1
+    test "$(git hash-object /profile/config/opencode/plugins/nomos.ts)" = 746f6ee35ad66250b18c959707ba33130a1c70b7
+    opencode --version
+    nomos --version
+    printf "CONTAINER_CHECK_OK (no inference)\n"
+  '
+elif [[ "$mode" == --stats ]]; then
+  docker run "${args[@]}" "$image" -euc 'exec opencode --standalone stats --project . --full'
+else
+  printf '%s\n' 'Container mode: trusted disposable workspace; existing OpenCode profile is mounted. Close other CODEFREE sessions. Do not enable paid credits.' >&2
+  # Reject a stored active API key. The credential export stays inside a pipe,
+  # never prints tokens, never writes a secret file, and is not passed to the model.
+  # The existing configuration and workspace must still be trusted.
+  START="$(date +%s%3N)"
+  rc=0
+  timeout --signal=TERM --kill-after=10s "$budget" docker run "${args[@]}" "$image" -euo pipefail -c '
+    opencode --standalone auth export openai | node -e '"'"'
+      let s=""; process.stdin.on("data",d=>s+=d);
+      process.stdin.on("end",()=>{try{
+        const a=JSON.parse(s).filter(x=>x.integrationID==="openai"&&x.active);
+        if(a.length!==1 || a[0].value?.type!=="oauth") throw Error();
+        console.log("Active OpenAI OAuth credential verified (no secret printed)");
+      }catch{console.error("Active OpenAI OAuth credential required; refusing inference.");process.exitCode=1;}});
+    '"'"'
+    exec opencode run --standalone --auto --model openai/gpt-6-luna -- "$1"
+  ' -- "$4" || rc=$?
+  END="$(date +%s%3N)"
+  printf 'CODEFREE_CONTAINER wall_ms=%s exit=%s\n' "$((END-START))" "$rc"
+  exit "$rc"
+fi
