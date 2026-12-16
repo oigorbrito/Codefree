@@ -1,0 +1,26 @@
+name: CODEFREE installer
+on:
+  push:
+    branches: [implementation/arena-reference]
+    paths:
+      - install.sh
+      - .github/workflows/codefree-install.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned distribution in a clean home (no inference)
+        shell: bash
+        run: |
+          bash -n install.sh
+          export HOME="$(mktemp -d "$RUNNER_TEMP/codefree-home.XXXXXX")"
+          bash install.sh
+          test -x "$HOME/.local/bin/codefree"
+          test -L "$HOME/.local/bin/codefree"
