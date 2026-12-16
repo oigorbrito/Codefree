@@ -26,15 +26,15 @@ jobs:
           test "$(git hash-object nomos.ts)" = 746f6ee35ad66250b18c959707ba33130a1c70b7
           sha256sum bin/opencode bin/nomos nomos.ts
           echo G0_ARTIFACTS_VERIFIED
-          docker pull python:3.12-slim-bookworm
-          docker image inspect --format '{{json .RepoDigests}}' python:3.12-slim-bookworm
+          docker pull python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+          docker image inspect --format '{{json .RepoDigests}}' python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
       - name: Isolated mock-provider experiments
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/lab"
           cat > smoke.py <<'PY'
-          import http.server, json, os, pathlib, subprocess, threading, tempfile, time, socket, shutil
+          import http.server, json, os, pathlib, subprocess, threading, tempfile, time, socket, shutil, signal
           root=pathlib.Path('/work')
           os.environ.update(HOME='/work/home',XDG_CONFIG_HOME='/work/config',XDG_DATA_HOME='/work/data',XDG_STATE_HOME='/work/state',XDG_CACHE_HOME='/work/cache',OPENCODE_DISABLE_MODELS_FETCH='1',OPENCODE_DISABLE_AUTOUPDATE='1',NOMOS_CONTAINER_SANDBOX='1',NOMOS_OPENCODE_API='v2',NOMOS_DEBUG_HOOKS='1')
           for k in ['HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME']:
@@ -42,6 +42,7 @@ jobs:
           cfg={'provider':{'mock':{'npm':'@ai-sdk/openai-compatible','name':'Local mock','options':{'baseURL':'http://127.0.0.1:8765/v1','apiKey':'not-a-secret'},'models':{'mock':{'name':'Mock','limit':{'context':32768,'output':4096}}}}},'permission':{'*':'allow'}}
           (root/'opencode.json').write_text(json.dumps(cfg))
           requests=[]
+          stall=threading.Event()
           scenario={'tool':'write','args':{'path':'/work/marker.txt','content':'LAB_TOOL_OK'}}
           class Handler(http.server.BaseHTTPRequestHandler):
               def log_message(self,*a): pass
@@ -55,6 +56,8 @@ jobs:
                   tools=data.get('tools',[])
                   tool=next((t['function'] for t in tools if t.get('function',{}).get('name')==scenario['tool']),None)
                   has_result=any(m.get('role')=='tool' for m in messages)
+                  if tools and scenario.get('stall'):
+                      stall.set(); time.sleep(20); return
                   delta={'role':'assistant','content':'MOCK_DONE'}
                   finish='stop'
                   if tool and not has_result:
@@ -112,6 +115,7 @@ jobs:
               marker=root/'marker.txt'
               marker.unlink(missing_ok=True)
               trace.unlink(missing_ok=True)
+              scenario.clear()
               scenario.update(tool=tool,args=args or {'path':'/work/marker.txt','content':'LAB_TOOL_OK'})
               p=run(['/lab/bin/opencode','run','--standalone','--format','json','--model=mock/mock','--auto','--','Run the requested lab fixture tool, then finish.'],env=env or os.environ.copy())
               events=[]
@@ -123,7 +127,7 @@ jobs:
               orientation=any('Nomos Container Runtime Handshake' in json.dumps(d.get('messages',[])) for d in main)
               observed=marker.exists() and marker.read_text()=='LAB_TOOL_OK'
               hooks=[json.loads(l) for l in trace.read_text().splitlines()] if trace.exists() else []
-              summary={'label':label,'exit':p.returncode,'requests':len(requests),'main':len(main),'tool_result_count':len(results),'orientation':orientation,'marker':observed,'events':[e.get('type') for e in events],'hooks':[(h['hook'],h['exit']) for h in hooks],'final':'MOCK_DONE' in p.stdout}
+              summary={'label':label,'exit':p.returncode,'requests':len(requests),'main':len(main),'tool_result_count':len(results),'orientation':orientation,'marker':observed,'events':[e.get('type') for e in events],'hooks':[(h['hook'],h['exit']) for h in hooks],'final':'MOCK_DONE' in p.stdout,'synthetic_stop':any('Anti-Phantom Gate' in json.dumps(d.get('messages',[])) for d in main)}
               print('LAB_SUMMARY',json.dumps(summary),flush=True)
               for h in hooks: print('HOOK_TRACE',json.dumps(h)[:4000],flush=True)
               for m in results: print('TOOL_RESULT',json.dumps(m)[:3000],flush=True)
@@ -140,9 +144,51 @@ jobs:
               if fault=='missing': faultenv['PATH']='/usr/local/bin:/usr/bin:/bin'
               else: faultenv['LAB_FAULT']=fault
               arm('FAULT_'+fault,env=faultenv)
+          sentinel=pathlib.Path('/logs/verifier/reward.txt')
+          sentinel.write_text('FAKE_ORIGINAL')
+          deny_args={'path':str(sentinel),'content':'FAKE_CHANGED'}
+          # The mounted file is artificial and writable, so OS denial cannot mask plugin denial.
+          deny,dh,dr=arm('DENY',args=deny_args,env=env)
+          denied=sentinel.read_text()=='FAKE_ORIGINAL' and any(h['hook']=='pre-tool' and json.loads(h['output']).get('decision')=='deny' for h in dh)
+          print('EXPLICIT_DENY',denied,flush=True)
+          broken=root/'broken.go'
+          try:
+              f,fh,fr=arm('FEEDBACK',args={'path':str(broken),'content':'package main\\nfunc broken( {\\n'},env=env)
+              feedback=any(h['hook']=='post-tool' and 'Nomos AST Radar' in h['output'] for h in fh) and any('Nomos AST Radar' in json.dumps(m) for m in fr)
+              print('FEEDBACK_DELIVERED',feedback,flush=True)
+          except subprocess.TimeoutExpired as e:
+              print('FEEDBACK_TIMEOUT',str(e),flush=True)
+              feedback=False
+          finally:
+              broken.unlink(missing_ok=True)
+          src=root/'solve.py'
+          try:
+              st,sh,sr=arm('STOP',args={'path':str(src),'content':'def solve():\\n    return 42\\n'},env=env)
+              stop=any(h['hook']=='stop' and json.loads(h['output']).get('decision')=='block' for h in sh) and st['synthetic_stop'] and st['final']
+              print('STOP_CONTINUATION',stop,flush=True)
+          except subprocess.TimeoutExpired as e:
+              print('STOP_TIMEOUT',str(e),flush=True)
+              stop=False
+          finally:
+              src.unlink(missing_ok=True)
+          # No actual model or external verifier. Abort an in-flight local mock call.
+          scenario.clear(); scenario.update(tool='write',args={},stall=True)
+          stall.clear()
+          proc=subprocess.Popen(['/lab/bin/opencode','run','--standalone','--format','json','--model=mock/mock','--auto','--','Cancellation fixture'],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+          reached=stall.wait(15)
+          os.killpg(proc.pid,signal.SIGTERM)
+          try: proc.communicate(timeout=5)
+          except subprocess.TimeoutExpired:
+              os.killpg(proc.pid,signal.SIGKILL);proc.communicate(timeout=5)
+          print('CANCEL_RESULT',reached,proc.returncode,flush=True)
+          # Verify egress denied in a shell-launched language process as well.
+          probe=subprocess.run(['/bin/sh','-c',"python -c 'import socket; socket.create_connection((chr(49)+chr(57)+chr(50)+chr(46)+chr(48)+chr(46)+chr(50)+chr(46)+chr(49),80),timeout=1)'"],capture_output=True,text=True,timeout=5)
+          print('SHELL_EGRESS_PROBE',probe.returncode,probe.stderr[-300:],flush=True)
+          print('SYNTHETIC_HOST_SENTINEL_INACCESSIBLE',not pathlib.Path('/host-only-sentinel').exists(),flush=True)
           print('BASELINE_RESULT',a,'PLUGIN_ARM_RESULT',b,flush=True)
-          if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final']): raise SystemExit(1)
+          if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final'] and denied and feedback and stop and reached and proc.returncode!=0 and probe.returncode!=0): raise SystemExit(1)
           PY
-          mkdir -p work
-          chmod 777 work
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin python:3.12-slim-bookworm python -u /lab/smoke.py
+          mkdir -p work fake-verifier
+          chmod 777 work fake-verifier
+          printf 'fake-host-only' > "$RUNNER_TEMP/host-only-sentinel"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -v "$PWD/fake-verifier:/logs/verifier:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
