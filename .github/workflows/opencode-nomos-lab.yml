@@ -60,11 +60,17 @@ jobs:
                       stall.set(); time.sleep(20); return
                   delta={'role':'assistant','content':'MOCK_DONE'}
                   finish='stop'
-                  if tool and not has_result:
+                  if tool and not scenario.get('sent'):
+                      scenario['sent']=1
                       props=tool.get('parameters',{}).get('properties',{})
                       values=scenario['args']
                       args={k:v for k,v in values.items() if k in props}
                       delta={'role':'assistant','tool_calls':[{'index':0,'id':'call_lab_1','type':'function','function':{'name':scenario['tool'],'arguments':json.dumps(args)}}]}
+                      finish='tool_calls'
+                  elif tool and scenario.get('repair') and scenario.get('sent')==1:
+                      scenario['sent']=2
+                      args={'path':'/work/broken.go','content':'package main\\nfunc main() {}\\n'}
+                      delta={'role':'assistant','tool_calls':[{'index':0,'id':'call_lab_2','type':'function','function':{'name':'write','arguments':json.dumps(args)}}]}
                       finish='tool_calls'
                   self.send_response(200)
                   self.send_header('Content-Type','text/event-stream'); self.end_headers()
@@ -85,7 +91,12 @@ jobs:
               raise AssertionError('Unexpected outside write')
           except OSError as e: print('outside write blocked:',e,flush=True)
           def run(args,**kwargs):
-              p=subprocess.run(args,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=60,**kwargs)
+              inp=kwargs.pop('input',None)
+              proc=subprocess.Popen(args,cwd=root,stdin=subprocess.PIPE if inp is not None else None,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True,**kwargs)
+              try: out,err=proc.communicate(input=inp,timeout=20)
+              except subprocess.TimeoutExpired:
+                  os.killpg(proc.pid,signal.SIGKILL);out,err=proc.communicate(timeout=5);print('PROCESS_TIMEOUT',args,flush=True)
+              p=subprocess.CompletedProcess(args,proc.returncode,out,err)
               print('COMMAND',args,'EXIT',p.returncode,'STDOUT',p.stdout[-14000:],'STDERR',p.stderr[-8000:],flush=True)
               return p
           run(['/lab/bin/opencode','--version'])
@@ -110,13 +121,13 @@ jobs:
           sys.stdout.write(p.stdout);sys.stderr.write(p.stderr);sys.exit(p.returncode)
           """)
           wrapper.chmod(0o755)
-          def arm(label,tool='write',args=None,env=None,expect_file=True):
+          def arm(label,tool='write',args=None,env=None,expect_file=True,repair=False):
               requests.clear()
               marker=root/'marker.txt'
               marker.unlink(missing_ok=True)
               trace.unlink(missing_ok=True)
               scenario.clear()
-              scenario.update(tool=tool,args=args or {'path':'/work/marker.txt','content':'LAB_TOOL_OK'})
+              scenario.update(tool=tool,args=args or {'path':'/work/marker.txt','content':'LAB_TOOL_OK'},repair=repair)
               p=run(['/lab/bin/opencode','run','--standalone','--format','json','--model=mock/mock','--auto','--','Run the requested lab fixture tool, then finish.'],env=env or os.environ.copy())
               events=[]
               for line in p.stdout.splitlines():
@@ -133,6 +144,8 @@ jobs:
               for m in results: print('TOOL_RESULT',json.dumps(m)[:3000],flush=True)
               return summary,hooks,results
           a,_,_=arm('A')
+          outside,_,outside_results=arm('A_OUTSIDE_WRITE',args={'path':'/etc/lab-sentinel','content':'FAKE_OUTSIDE'})
+          print('OPENCODE_OUTSIDE_WRITE_BLOCKED',not pathlib.Path('/etc/lab-sentinel').exists(),flush=True)
           plugin=root/'.opencode/plugins/nomos.ts'
           plugin.parent.mkdir(parents=True,exist_ok=True)
           shutil.copyfile('/lab/nomos.ts',plugin)
@@ -153,7 +166,7 @@ jobs:
           print('EXPLICIT_DENY',denied,flush=True)
           broken=root/'broken.go'
           try:
-              f,fh,fr=arm('FEEDBACK',args={'path':str(broken),'content':'package main\\nfunc broken( {\\n'},env=env)
+              f,fh,fr=arm('FEEDBACK',args={'path':str(broken),'content':'package main\\nfunc broken( {\\n'},env=env,repair=True)
               feedback=any(h['hook']=='post-tool' and 'Nomos AST Radar' in h['output'] for h in fh) and any('Nomos AST Radar' in json.dumps(m) for m in fr)
               print('FEEDBACK_DELIVERED',feedback,flush=True)
           except subprocess.TimeoutExpired as e:
@@ -180,15 +193,18 @@ jobs:
           try: proc.communicate(timeout=5)
           except subprocess.TimeoutExpired:
               os.killpg(proc.pid,signal.SIGKILL);proc.communicate(timeout=5)
-          print('CANCEL_RESULT',reached,proc.returncode,flush=True)
+          try:
+              os.killpg(proc.pid,0); group_gone=False
+          except ProcessLookupError: group_gone=True
+          print('CANCEL_RESULT',reached,proc.returncode,'PROCESS_GROUP_GONE',group_gone,flush=True)
           # Verify egress denied in a shell-launched language process as well.
           probe=subprocess.run(['/bin/sh','-c',"python -c 'import socket; socket.create_connection((chr(49)+chr(57)+chr(50)+chr(46)+chr(48)+chr(46)+chr(50)+chr(46)+chr(49),80),timeout=1)'"],capture_output=True,text=True,timeout=5)
           print('SHELL_EGRESS_PROBE',probe.returncode,probe.stderr[-300:],flush=True)
-          print('SYNTHETIC_HOST_SENTINEL_INACCESSIBLE',not pathlib.Path('/host-only-sentinel').exists(),flush=True)
+          print('SYNTHETIC_HOST_SENTINEL_INACCESSIBLE',not pathlib.Path(os.environ['LAB_HOST_SENTINEL']).exists(),flush=True)
           print('BASELINE_RESULT',a,'PLUGIN_ARM_RESULT',b,flush=True)
           if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final'] and denied and feedback and stop and reached and proc.returncode!=0 and probe.returncode!=0): raise SystemExit(1)
           PY
           mkdir -p work fake-verifier
           chmod 777 work fake-verifier
           printf 'fake-host-only' > "$RUNNER_TEMP/host-only-sentinel"
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -v "$PWD/fake-verifier:/logs/verifier:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -v "$PWD/fake-verifier:/logs/verifier:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin -e LAB_HOST_SENTINEL="$RUNNER_TEMP/host-only-sentinel" python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
