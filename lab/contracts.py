@@ -39,18 +39,18 @@ class Mock(BaseHTTPRequestHandler):
     def do_POST(self):
         req=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(req)
-        log("mock_request",path=self.path,body=req)
+        log("mock_request",path=self.path,roles=[m.get("role") for m in req.get("messages",[])],tools=[t.get("function",{}).get("name") for t in req.get("tools",[])],orientation="Nomos Container Runtime Handshake" in json.dumps(req.get("messages",[])),tool_results=[m for m in req.get("messages",[]) if m.get("role")=="tool"])
         if self.path.rstrip("/").split("/")[-2:]!=["chat","completions"]:
             self.send_error(404);return
         messages=req.get("messages",[])
         tools=req.get("tools",[])
         has_result=any(m.get("role")=="tool" for m in messages)
-        bash=next((t for t in tools if t.get("function",{}).get("name")=="bash"),None)
+        bash=next((t for t in tools if t.get("function",{}).get("name")=="shell"),None)
         if self.server.mode=="tool" and not has_result and bash:
             args={"command":"printf LAB_TOOL_OK","description":"Synthetic lab probe","timeout":5000,"workdir":self.server.cwd}
             params=bash["function"].get("parameters",{}).get("properties",{})
             args={k:v for k,v in args.items() if k in params}
-            call={"index":0,"id":"call_lab","type":"function","function":{"name":"bash","arguments":json.dumps(args)}}
+            call={"index":0,"id":"call_lab","type":"function","function":{"name":"shell","arguments":json.dumps(args)}}
             delta={"role":"assistant","tool_calls":[call]}
             finish="tool_calls"
         else:
@@ -100,12 +100,13 @@ def arm(name,plugin=False,fault=""):
             (cwd/".opencode/plugins").mkdir(parents=True)
             shutil.copyfile("/lab/nomos.ts",cwd/".opencode/plugins/nomos.ts")
             w=bin_dir/"nomos";w.write_text(WRAPPER);w.chmod(0o755)
-        rc,out=invoke(["/lab/opencode","run","--standalone","--model=lab/mock","--format=json","--auto","--","Call bash to print LAB_TOOL_OK then finish."],cwd,env)
+        rc,out=invoke(["/lab/opencode","run","--standalone","--model=lab/mock","--format=json","--auto","--","Call shell to print LAB_TOOL_OK then finish."],cwd,env)
         hooks=[json.loads(l) for l in P(env["LAB_HOOK_LOG"]).read_text().splitlines()] if P(env["LAB_HOOK_LOG"]).exists() else []
         for h in hooks:log("hook",arm=name,**h)
         tool_visible=any(any(m.get("role")=="tool" and "LAB_TOOL_OK" in json.dumps(m) for m in req.get("messages",[])) for req in server.requests)
         counts=Counter(h["args"][1] for h in hooks if len(h["args"])>1 and h["args"][0]=="hook" and h["rc"]==0 and not h["fault"])
-        result={"arm":name,"exit":rc,"requests":len(server.requests),"tool_visible":tool_visible,"final_visible":"LAB_FINAL_OK" in out,"successful_hook_calls":dict(counts),"fault_injected":sum(bool(h["fault"]) for h in hooks)}
+        orientation_visible=any("Nomos Container Runtime Handshake" in json.dumps(req.get("messages",[])) for req in server.requests)
+        result={"orientation_visible":orientation_visible,"arm":name,"exit":rc,"requests":len(server.requests),"tool_visible":tool_visible,"final_visible":"LAB_FINAL_OK" in out,"successful_hook_calls":dict(counts),"fault_injected":sum(bool(h["fault"]) for h in hooks)}
         log("arm_result",**result)
         return result
     finally:
