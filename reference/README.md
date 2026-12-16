@@ -19,3 +19,7 @@
 - https://github.com/oigorbrito/Codefree/actions/runs/49881771696 : cinco configurações originais recuperadas; adapter sem alterações com Harbor 0.27.0 (candidato compatível, não comprovado como revisão histórica exata); instalação user-scope real em container offline, plugin byte a byte idêntico ao template.
 
 O dataset original é FrontierHarness Lite com digest no manifest, ambiente Runta, provedor OpenRouter, 4 tentativas. Não repetir benchmark. A restrição Plus exige uma diferença deliberada de provedor; não assumir paridade. Não executar inferência paga ou usar credenciais no CI. A revisão histórica exata do Harbor não consta dos campos recuperados; o candidato está identificado e não representa prova histórica. A execução completa com o adapter e o login oficial Plus continuam etapas distintas.
+
+## Execução integrada demonstrada
+
+Run https://github.com/oigorbrito/Codefree/actions/runs/49882262658 completou com sucesso uma tarefa sintética usando Harbor real, adapter original, binários fixados e verificador. Veja STATUS.md. O script reference/adapter/check_harbor_trial.py é o teste de montagem ponta a ponta; não é launcher de produção. O login Plus e execução real permanecem pendentes. O teste não autoriza uso do provedor real do benchmark.

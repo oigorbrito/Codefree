@@ -1,5 +1,5 @@
 {
-  "status": "REFERENCE_COMPONENTS_AND_ORIGINAL_ADAPTER_CONFIG_VALIDATED",
+  "status": "REFERENCE_ARCHITECTURE_END_TO_END_SYNTHETIC_PASS",
   "opencode": {
     "version": "2.4.3",
     "commit": "4e517ca4987fd57daffef1b47dd16c31c165b114",
@@ -43,9 +43,26 @@
     "harbor_compatibility_candidate": {
       "version": "0.27.0",
       "commit": "96c86af3bc6d7e92f21fc771d21273be4714c8e9",
-      "status": "CONFIG_AND_INSTALLER_PASS",
+      "status": "END_TO_END_SYNTHETIC_PASS",
       "run": 49881771696,
-      "exact_historical_revision": false
+      "exact_historical_revision": false,
+      "e2e_run": 49882262658
+    },
+    "e2e_proof": {
+      "reward": 1,
+      "model": "synthetic",
+      "agent": {
+        "name": "nomos-opencode-v2",
+        "version": "2.4.3",
+        "model_name": "openai/fixture-target",
+        "extra": {
+          "substrate": "nomos",
+          "nomos_version": "v4.39.1",
+          "container_sandbox": true,
+          "nomos_budget_sec": 120
+        }
+      },
+      "requests": 5
     }
   },
   "budget": {
