@@ -1,0 +1,178 @@
+{
+  "source": "public job configuration pages; selected non-sensitive fields",
+  "run": 49881771696,
+  "jobs": [
+    {
+      "config": {
+        "agent_timeout_multiplier": null,
+        "agents": [
+          {
+            "import_path": null,
+            "kwargs": {},
+            "max_timeout_sec": null,
+            "model_name": "openrouter/z-ai/glm-5.3-flash",
+            "name": "nomos_opencode:CustomAgent",
+            "override_timeout_sec": null
+          }
+        ],
+        "datasets": [
+          {
+            "name": "frontier-harness-eval/frontier-harness-eval-lite",
+            "ref": "sha256:0919628f073a5e596e75361b3a1426c0dc9e4c76540487c5454c120463338463",
+            "version": null
+          }
+        ],
+        "environment": {
+          "override_cpus": null,
+          "override_memory_mb": null,
+          "override_storage_mb": 32768,
+          "type": "runta"
+        },
+        "n_attempts": 4,
+        "n_concurrent_trials": 4,
+        "timeout_multiplier": 1,
+        "verifier_timeout_multiplier": null
+      },
+      "job": "3f06f645-b652-44b0-b011-925f7528ad3a",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "config": {
+        "agent_timeout_multiplier": null,
+        "agents": [
+          {
+            "import_path": null,
+            "kwargs": {},
+            "max_timeout_sec": null,
+            "model_name": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "name": "nomos_opencode:CustomAgent",
+            "override_timeout_sec": null
+          }
+        ],
+        "datasets": [
+          {
+            "name": "frontier-harness-eval/frontier-harness-eval-lite",
+            "ref": "sha256:0919628f073a5e596e75361b3a1426c0dc9e4c76540487c5454c120463338463",
+            "version": null
+          }
+        ],
+        "environment": {
+          "override_cpus": null,
+          "override_memory_mb": null,
+          "override_storage_mb": 32768,
+          "type": "runta"
+        },
+        "n_attempts": 4,
+        "n_concurrent_trials": 8,
+        "timeout_multiplier": 1,
+        "verifier_timeout_multiplier": null
+      },
+      "job": "cf22353b-655f-49ff-881f-4a21b15a1638",
+      "model": "deepseek"
+    },
+    {
+      "config": {
+        "agent_timeout_multiplier": null,
+        "agents": [
+          {
+            "import_path": null,
+            "kwargs": {},
+            "max_timeout_sec": null,
+            "model_name": "openrouter/z-ai/glm-5.3",
+            "name": "nomos_opencode:CustomAgent",
+            "override_timeout_sec": null
+          }
+        ],
+        "datasets": [
+          {
+            "name": "frontier-harness-eval/frontier-harness-eval-lite",
+            "ref": "sha256:0919628f073a5e596e75361b3a1426c0dc9e4c76540487c5454c120463338463",
+            "version": null
+          }
+        ],
+        "environment": {
+          "override_cpus": null,
+          "override_memory_mb": null,
+          "override_storage_mb": 32768,
+          "type": "runta"
+        },
+        "n_attempts": 4,
+        "n_concurrent_trials": 8,
+        "timeout_multiplier": 1,
+        "verifier_timeout_multiplier": null
+      },
+      "job": "a20ece3c-93f0-4368-a971-d466cc743dab",
+      "model": "glm-5.3"
+    },
+    {
+      "config": {
+        "agent_timeout_multiplier": null,
+        "agents": [
+          {
+            "import_path": null,
+            "kwargs": {
+              "reasoning_effort": "xhigh"
+            },
+            "max_timeout_sec": null,
+            "model_name": "openrouter/meta/muse-spark-open",
+            "name": "nomos_opencode:CustomAgent",
+            "override_timeout_sec": null
+          }
+        ],
+        "datasets": [
+          {
+            "name": "frontier-harness-eval/frontier-harness-eval-lite",
+            "ref": "sha256:0919628f073a5e596e75361b3a1426c0dc9e4c76540487c5454c120463338463",
+            "version": null
+          }
+        ],
+        "environment": {
+          "override_cpus": null,
+          "override_memory_mb": null,
+          "override_storage_mb": 32768,
+          "type": "runta"
+        },
+        "n_attempts": 4,
+        "n_concurrent_trials": 8,
+        "timeout_multiplier": 1,
+        "verifier_timeout_multiplier": null
+      },
+      "job": "6d522989-7c2a-42ca-9dc7-7717039bd41d",
+      "model": "muse"
+    },
+    {
+      "config": {
+        "agent_timeout_multiplier": null,
+        "agents": [
+          {
+            "import_path": null,
+            "kwargs": {},
+            "max_timeout_sec": null,
+            "model_name": "openrouter/moonshotai/kimi-k3",
+            "name": "nomos_opencode:CustomAgent",
+            "override_timeout_sec": null
+          }
+        ],
+        "datasets": [
+          {
+            "name": "frontier-harness-eval/frontier-harness-eval-lite",
+            "ref": "sha256:0919628f073a5e596e75361b3a1426c0dc9e4c76540487c5454c120463338463",
+            "version": null
+          }
+        ],
+        "environment": {
+          "override_cpus": null,
+          "override_memory_mb": null,
+          "override_storage_mb": 32768,
+          "type": "runta"
+        },
+        "n_attempts": 4,
+        "n_concurrent_trials": 8,
+        "timeout_multiplier": 1,
+        "verifier_timeout_multiplier": null
+      },
+      "job": "6da37374-640b-415a-b789-d1fcebae701a",
+      "model": "kimi"
+    }
+  ]
+}

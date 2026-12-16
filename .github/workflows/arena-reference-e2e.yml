@@ -1,0 +1,32 @@
+name: Arena reference end-to-end (synthetic only)
+on:
+  push:
+    branches: [implementation/arena-reference]
+    paths:
+      - 'reference/adapter/check_harbor_trial.py'
+      - '.github/workflows/arena-reference-e2e.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: github.repository == 'oigorbrito/Codefree' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: reference
+      - name: Prepare pinned candidate and verified binaries
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.27.0 https://github.com/harbor-framework/harbor.git "$RUNNER_TEMP/harbor"
+          test "$(git -C "$RUNNER_TEMP/harbor" rev-parse HEAD)" = 96c86af3bc6d7e92f21fc771d21273be4714c8e9
+          if ! command -v uv >/dev/null; then python3 -m pip install --user uv==0.13.5; fi
+          uv sync --project "$RUNNER_TEMP/harbor" --frozen --no-dev
+          bash reference/bootstrap.sh
+          mkdir "$RUNNER_TEMP/isolated-home"
+      - name: Execute one original-adapter trial with offline local provider
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/isolated-home" LANG=C.UTF-8 "$RUNNER_TEMP/harbor/.venv/bin/python" reference/adapter/check_harbor_trial.py "$RUNNER_TEMP/harbor" "$PWD/reference/runtime/bin"

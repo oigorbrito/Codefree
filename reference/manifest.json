@@ -1,5 +1,5 @@
 {
-  "status": "REFERENCE_ADAPTER_RECOVERED_NOT_FULL_RUNTIME_VALIDATED",
+  "status": "REFERENCE_COMPONENTS_AND_ORIGINAL_ADAPTER_CONFIG_VALIDATED",
   "opencode": {
     "version": "2.4.3",
     "commit": "4e517ca4987fd57daffef1b47dd16c31c165b114",
@@ -34,7 +34,19 @@
     "adapter_file": "reference/adapter/nomos_opencode.py",
     "adapter_sha256": "d7fb4c96797438f9cbb9e8b6044e3f7315cefb6720ba14347f686b7f04d77d17",
     "harbor_base_revision": "UNKNOWN_EXTERNAL",
-    "adapter_recovery_run": 49881024974
+    "adapter_recovery_run": 49881024974,
+    "public_job_configs": "reference/adapter/public-job-configs.json",
+    "job_config_recovery_run": 49881771696,
+    "dataset_digest": "sha256:0919628f073a5e596e75361b3a1426c0dc9e4c76540487c5454c120463338463",
+    "original_environment": "runta",
+    "original_provider": "openrouter",
+    "harbor_compatibility_candidate": {
+      "version": "0.27.0",
+      "commit": "96c86af3bc6d7e92f21fc771d21273be4714c8e9",
+      "status": "CONFIG_AND_INSTALLER_PASS",
+      "run": 49881771696,
+      "exact_historical_revision": false
+    }
   },
   "budget": {
     "incremental_usd": 0,
