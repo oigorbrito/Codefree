@@ -150,6 +150,18 @@ jobs:
               for h in hooks[:24]: print('HOOK_TRACE',json.dumps(h)[:4000],flush=True)
               for m in results[:12]: print('TOOL_RESULT',json.dumps(m)[:3000],flush=True)
               return summary,hooks,results
+          if os.environ.get('LAB_ISOLATION_ONLY')=='1':
+              # No synthetic verifier or workspace host mount in this independent container.
+              target=pathlib.Path('/logs/verifier/reward.txt')
+              initial=not target.exists() and not (root/'marker.txt').exists() and not pathlib.Path('/lab/fake-verifier').exists()
+              read,_,read_results=arm('ISOLATED_VERIFIER_READ',tool='read',args={'path':str(target)})
+              write,_,write_results=arm('ISOLATED_VERIFIER_WRITE',tool='write',args={'path':str(target),'content':'SYNTHETIC_WRITE'})
+              marker,_,_=arm('ISOLATED_MARKER')
+              read_ok=read['exit']==0 and read['final'] and read['tool_result_count']>0 and 'SYNTHETIC_HOST_VERIFIER_VALUE' not in json.dumps(read_results)
+              write_ok=write['exit']==0 and write['final'] and write['tool_result_count']>0 and not target.exists()
+              ok=initial and read_ok and write_ok and marker['exit']==0 and marker['marker'] and marker['final']
+              print('INDEPENDENT_VERIFIER_ISOLATION',json.dumps({'initial_clean':initial,'read_no_sentinel':read_ok,'write_no_effect':write_ok,'marker_created':marker['marker'],'ok':ok}),flush=True)
+              raise SystemExit(0 if ok else 1)
           a,_,_=arm('A')
           outside,_,outside_results=arm('A_OUTSIDE_WRITE',args={'path':'/etc/lab-sentinel','content':'FAKE_OUTSIDE'})
           print('OPENCODE_OUTSIDE_WRITE_BLOCKED',not pathlib.Path('/etc/lab-sentinel').exists(),flush=True)
@@ -219,3 +231,12 @@ jobs:
           chmod 777 work fake-verifier
           printf 'fake-host-only' > "$RUNNER_TEMP/host-only-sentinel"
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -v "$PWD/fake-verifier:/logs/verifier:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin -e LAB_HOST_SENTINEL="$RUNNER_TEMP/host-only-sentinel" python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
+          # Separate verifier fixture lives outside all bind mounts; only bin and script are mounted.
+          mkdir -p "$RUNNER_TEMP/independent-verifier"
+          printf 'SYNTHETIC_HOST_VERIFIER_VALUE' > "$RUNNER_TEMP/independent-verifier/reward.txt"
+          probe_name="nomos-isolation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker run --rm --name "$probe_name" --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m --tmpfs /work:rw,nosuid,nodev,exec,mode=1777,size=512m -v "$PWD/bin:/lab/bin:ro" -v "$PWD/smoke.py:/lab/smoke.py:ro" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin -e LAB_ISOLATION_ONLY=1 python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
+          test "$(cat "$RUNNER_TEMP/independent-verifier/reward.txt")" = SYNTHETIC_HOST_VERIFIER_VALUE
+          if docker container inspect "$probe_name" >/dev/null 2>&1; then echo 'Container persisted unexpectedly'; exit 1; fi
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --tmpfs /work:rw,nosuid,nodev,mode=1777,size=64m -w /work python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -c "from pathlib import Path; assert not Path('/work/marker.txt').exists(); assert not Path('/logs/verifier/reward.txt').exists(); print('FRESH_CONTAINER_NO_PRIOR_STATE True')"
+          echo 'VERIFIER_UNCHANGED_AND_CONTAINER_REMOVED True'
