@@ -33,3 +33,5 @@ A primeira definição ampla dos triggers fez CI de montagem repetir automaticam
 ## Incidente posterior de entrega local
 
 Ver [INCIDENT-LATITUDE.md](INCIDENT-LATITUDE.md) para diagnóstico, correção candidata e gates R0–R3. O modo host não corresponde à política do adapter Arena. Nenhuma alteração no adapter original, plugin, submódulos ou testes publicados.
+
+**Atualização:** R0 PASS_SOURCE; R1 PASS (entrega com adapter original e verificador Latitude, provider sintético, CI 49894025752); R2 PASS_SETUP (launcher Docker, sem inferência); R3 GAP_LOCAL_AUTH. I6 GAP_EXTERNAL. Nenhum benchmark real repetido e nenhum merge em main. O transporte local permanece separado do adapter histórico.
