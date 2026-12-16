@@ -1,0 +1,62 @@
+name: Arena original adapter verification
+on:
+  push:
+    branches: [implementation/arena-reference]
+    paths:
+      - 'reference/adapter/nomos_opencode.py'
+      - 'reference/adapter/check_contract.py'
+      - 'reference/adapter/recover-job-config.py'
+      - '.github/workflows/arena-adapter-contract.yml'
+permissions:
+  contents: read
+jobs:
+  adapter:
+    if: github.repository == 'oigorbrito/Codefree' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: reference
+      - name: Recover original public job configs only
+        run: python3 reference/adapter/recover-job-config.py
+      - name: Install pinned compatible Harbor candidate (historical revision not assumed)
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.27.0 https://github.com/harbor-framework/harbor.git "$RUNNER_TEMP/harbor"
+          test "$(git -C "$RUNNER_TEMP/harbor" rev-parse HEAD)" = 96c86af3bc6d7e92f21fc771d21273be4714c8e9
+          if ! command -v uv >/dev/null; then python3 -m pip install --user uv==0.13.5; fi
+          uv --version
+          uv sync --project "$RUNNER_TEMP/harbor" --frozen --no-dev
+      - name: Verify original adapter against real Harbor base
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'd7fb4c96797438f9cbb9e8b6044e3f7315cefb6720ba14347f686b7f04d77d17  reference/adapter/nomos_opencode.py' | sha256sum -c
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG=C.UTF-8 "$RUNNER_TEMP/harbor/.venv/bin/python" reference/adapter/check_contract.py "$RUNNER_TEMP/contract.json"
+      - name: Run original user-scope installer offline
+        run: |
+          set -euo pipefail
+          bash reference/bootstrap.sh
+          mkdir "$RUNNER_TEMP/adapter-input"
+          cp "$RUNNER_TEMP/contract.json" "$RUNNER_TEMP/adapter-input/"
+          cp reference/plugin/nomos.ts "$RUNNER_TEMP/adapter-input/"
+          cat > "$RUNNER_TEMP/adapter-input/install.py" <<'PY'
+          import json,os,pathlib,subprocess,hashlib
+          c=json.load(open('/input/contract.json'))
+          env={'PATH':'/usr/local/bin:/usr/bin:/bin','HOME':'/tmp/home','LANG':'C.UTF-8',**c['env']}
+          for key in ('HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME'):
+              pathlib.Path(env[key]).mkdir(parents=True,exist_ok=True)
+          config=pathlib.Path(env['XDG_CONFIG_HOME'])/'opencode'
+          config.mkdir(parents=True,exist_ok=True)
+          (config/'opencode.json').write_text(json.dumps(c['config']))
+          assert c['command']=='/usr/local/bin/nomos hook install --user --opencode'
+          subprocess.run(c['command'].split(),env=env,check=True,timeout=30)
+          plugin=config/'plugins/nomos.ts'
+          assert plugin.is_file(),str(plugin)
+          upstream=pathlib.Path('/input/nomos.ts').read_bytes()
+          installed=plugin.read_bytes()
+          assert upstream==installed, 'installed plugin differs from pinned upstream'
+          print('ORIGINAL_USER_SCOPE_INSTALL_OK',hashlib.sha256(installed).hexdigest())
+          PY
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m --tmpfs /logs:rw,nosuid,nodev,mode=1777,size=256m -v "$PWD/reference/runtime/bin/nomos:/usr/local/bin/nomos:ro" -v "$PWD/reference/runtime/bin/opencode:/usr/local/bin/opencode:ro" -v "$PWD/reference/runtime/bin/opencode:/usr/local/bin/opencode2:ro" -v "$RUNNER_TEMP/adapter-input:/input:ro" python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python /input/install.py

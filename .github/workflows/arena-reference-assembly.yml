@@ -3,7 +3,10 @@ on:
   push:
     branches: [implementation/arena-reference]
     paths:
-      - 'reference/**'
+      - 'reference/bootstrap.sh'
+      - 'reference/prepare-workspace.sh'
+      - 'reference/plugin/**'
+      - 'reference/opencode.json'
       - '.gitmodules'
       - '.github/workflows/arena-reference-assembly.yml'
 permissions:
