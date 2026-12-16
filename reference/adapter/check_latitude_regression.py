@@ -29,10 +29,34 @@ async def main(harbor_source, runtime, latitude):
     provider = env_dir / "provider.py"
     original = provider.read_text()
     assert all(s in original for s in ("BUILD_FIXTURE", "/workspace/answer.txt", "needs a fix", "fixed by target"))
-    provider.write_text(original.replace("BUILD_FIXTURE", "mergeIntervals loses coverage")
-                        .replace("/workspace/answer.txt", "/workspace/src/intervals.js")
-                        .replace("needs a fix", "last[1] = end")
-                        .replace("fixed by target", "last[1] = Math.max(last[1], end)"))
+    scripted = (original.replace("BUILD_FIXTURE", "mergeIntervals loses coverage")
+                .replace("/workspace/answer.txt", "/workspace/src/intervals.js")
+                .replace("needs a fix", "last[1] = end")
+                .replace("fixed by target", "last[1] = Math.max(last[1], end)"))
+    # The earlier integration smoke already verified webfetch policy. The actual
+    # Latitude task does not request web access; restrict this regression to its edit.
+    web_action = '''                (
+                    "webfetch",
+                    {"url": "http://127.0.0.1:8000/fixture.txt", "format": "text"},
+                ),
+'''
+    assert scripted.count(web_action) == 1
+    scripted = scripted.replace(web_action, "")
+    # OpenCode can issue auxiliary title/summary calls to the same LOCAL fixture
+    # endpoint, including its catalog default selector. Only tool-less/read-edit-
+    # incapable auxiliary requests receive a fixed label; unexpected task model
+    # or credential requests still raise errors. No external model is contacted.
+    marker = '    model = data["model"]\n'
+    aux = '''    tool_names = {t.get("function", {}).get("name", "").split(".")[-1]
+                  for t in data.get("tools", [])}
+    if model in ("fixture-target", "gpt-6-luna") and not tool_names.intersection({"read", "edit"}):
+        if role != "target":
+            raise ValueError("Unexpected auxiliary credential")
+        record({"kind": "auxiliary", "role": role, "model": model, "tools": sorted(tool_names)})
+        return {"role": "assistant", "content": "Merge contained intervals"}
+'''
+    assert scripted.count(marker) == 1
+    provider.write_text(scripted.replace(marker, marker + aux))
     # Preserve the original three task files and git baseline, matching the failed local run.
     (env_dir / "Dockerfile").write_text("""FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
 WORKDIR /workspace
@@ -101,6 +125,7 @@ printf '1.0\\n' > /logs/verifier/reward.txt
     records = [json.loads(x) for x in (trial.paths.agent_dir / "fake-provider.jsonl").read_text().splitlines()]
     assert not any(x.get("kind") in ("fetch", "error") for x in records)
     assert any(x.get("tool") == "edit" for x in records)
+    assert any("Edited src/intervals.js" in json.dumps(x.get("tool_results")) for x in records)
     print("LATITUDE_ORIGINAL_ADAPTER_DELIVERY_PASS", json.dumps({"reward": 1, "model": "synthetic", "agent": trajectory["agent"], "requests": len(records)}))
 
 if __name__ == "__main__":
