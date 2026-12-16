@@ -1,0 +1,61 @@
+name: Arena reference assembly
+on:
+  push:
+    branches: [implementation/arena-reference]
+    paths:
+      - 'reference/**'
+      - '.gitmodules'
+      - '.github/workflows/arena-reference-assembly.yml'
+permissions:
+  contents: read
+jobs:
+  assembly:
+    if: github.repository == 'oigorbrito/Codefree' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            reference
+          sparse-checkout-cone-mode: true
+      - name: Materialize exact source revisions
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 reference/opencode reference/nomos
+          test "$(git -C reference/opencode rev-parse HEAD)" = 4e517ca4987fd57daffef1b47dd16c31c165b114
+          test "$(git -C reference/nomos rev-parse HEAD)" = ee66b7e07cc021c1cfb0ca76fb6e8770546a0ca1
+          cmp reference/plugin/nomos.ts reference/nomos/substrate/cli/templates/hooks/nomos.ts.tmpl
+          echo PINNED_SOURCES_AND_PLUGIN_OK
+      - name: Assemble reference distribution without inference
+        run: |
+          set -euo pipefail
+          bash -n reference/bootstrap.sh reference/prepare-workspace.sh
+          bash reference/bootstrap.sh
+          bash reference/prepare-workspace.sh "$RUNNER_TEMP/reference-workspace"
+          cmp reference/plugin/nomos.ts "$RUNNER_TEMP/reference-workspace/.opencode/plugins/nomos.ts"
+          cmp reference/opencode.json "$RUNNER_TEMP/reference-workspace/opencode.json"
+          # Version probes only; no credentials or agent task.
+          reference/runtime/bin/opencode --version
+          reference/runtime/bin/nomos --version
+          echo REFERENCE_ASSEMBLY_OK
+      - name: Retrieve public pinned Arena adapter (no execution)
+        run: |
+          set -euo pipefail
+          url=https://api.github.com/gists/35b5891c43c2d28a7b67d140257e287c/b8cf02a92ea11ec67cdbbb51c663264bec9b8577
+          if ! curl --fail --silent --show-error --max-time 45 "$url" -o "$RUNNER_TEMP/arena-adapter.json"; then
+            echo ARENA_ADAPTER_UNKNOWN_EXTERNAL
+            exit 0
+          fi
+          python3 - "$RUNNER_TEMP/arena-adapter.json" <<'PY'
+          import json,sys,hashlib
+          d=json.load(open(sys.argv[1]))
+          assert d['id']=='35b5891c43c2d28a7b67d140257e287c'
+          print('ARENA_ADAPTER_RESPONSE', json.dumps({'id':d['id'],'history':[h['version'] for h in d.get('history',[])][:5],'files':list(d.get('files',{}))}))
+          for name,f in d.get('files',{}).items():
+              if f.get('truncated') or not isinstance(f.get('content'),str):
+                  print('ADAPTER_FILE_INCOMPLETE',name)
+                  continue
+              print('ADAPTER_FILE',json.dumps({'name':name,'sha256':hashlib.sha256(f['content'].encode()).hexdigest(),'content':f['content']},ensure_ascii=True))
+          PY
