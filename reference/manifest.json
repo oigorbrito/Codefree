@@ -1,5 +1,5 @@
 {
-  "status": "PARTIAL_REFERENCE_NOT_EXACT_ARENA_REPRODUCTION",
+  "status": "REFERENCE_ADAPTER_RECOVERED_NOT_FULL_RUNTIME_VALIDATED",
   "opencode": {
     "version": "2.4.3",
     "commit": "4e517ca4987fd57daffef1b47dd16c31c165b114",
@@ -19,7 +19,7 @@
     "snapshot": "44508392765d84648d3c9de8745c524813ba7eeb",
     "adapter_gist": "35b5891c43c2d28a7b67d140257e287c",
     "adapter_revision": "b8cf02a92ea11ec67cdbbb51c663264bec9b8577",
-    "adapter_status": "UNKNOWN_EXTERNAL",
+    "adapter_status": "RECOVERED_FROM_PINNED_GIST",
     "submissions": [
       18,
       19,
@@ -30,7 +30,11 @@
     "budget_warn_pct": 65,
     "budget_critical_pct": 80,
     "reasoning_effort": "max except Muse xhigh",
-    "native_web_tools": "deny"
+    "native_web_tools": "deny",
+    "adapter_file": "reference/adapter/nomos_opencode.py",
+    "adapter_sha256": "d7fb4c96797438f9cbb9e8b6044e3f7315cefb6720ba14347f686b7f04d77d17",
+    "harbor_base_revision": "UNKNOWN_EXTERNAL",
+    "adapter_recovery_run": 49881024974
   },
   "budget": {
     "incremental_usd": 0,
