@@ -1,0 +1,40 @@
+{
+  "status": "PARTIAL_REFERENCE_NOT_EXACT_ARENA_REPRODUCTION",
+  "opencode": {
+    "version": "2.4.3",
+    "commit": "4e517ca4987fd57daffef1b47dd16c31c165b114",
+    "url": "https://github.com/anomalyco/opencode",
+    "artifact": "https://github.com/anomalyco/opencode/releases/download/v2.4.3/opencode-linux-x64.tar.gz",
+    "sha256": "1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7"
+  },
+  "nomos": {
+    "version": "4.39.1",
+    "commit": "ee66b7e07cc021c1cfb0ca76fb6e8770546a0ca1",
+    "url": "https://github.com/mgantlett/nomos",
+    "artifact": "https://github.com/mgantlett/nomos/releases/download/v4.39.1/nomos_4.39.1_linux_amd64.deb",
+    "sha256": "2db0ff8dd4fecdf6d84c3bed86eda237ca679b83ba3eb2f636e320853ffcda11",
+    "plugin_blob": "746f6ee35ad66250b18c959707ba33130a1c70b7"
+  },
+  "arena": {
+    "snapshot": "44508392765d84648d3c9de8745c524813ba7eeb",
+    "adapter_gist": "35b5891c43c2d28a7b67d140257e287c",
+    "adapter_revision": "b8cf02a92ea11ec67cdbbb51c663264bec9b8577",
+    "adapter_status": "UNKNOWN_EXTERNAL",
+    "submissions": [
+      18,
+      19,
+      20,
+      21,
+      22
+    ],
+    "budget_warn_pct": 65,
+    "budget_critical_pct": 80,
+    "reasoning_effort": "max except Muse xhigh",
+    "native_web_tools": "deny"
+  },
+  "budget": {
+    "incremental_usd": 0,
+    "provider": "Official Sign in with ChatGPT, included Plus quota only",
+    "live_inference_enabled": false
+  }
+}
