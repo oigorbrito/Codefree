@@ -18,3 +18,7 @@ O adapter original reference/adapter/nomos_opencode.py, método _runtime_env, de
 - R3 confirmação ponta a ponta pelo Plus no modo contêiner: GAP_LOCAL_AUTH, não executar sem acesso e autorização; nenhuma inferência real nesta regressão.
 
 A implementação não pretende eliminar a governança interativa. O modo host permanece inalterado e não é o modo de benchmark Arena. Não há conclusão de custo/velocidade comparativa a partir do provider sintético.
+
+## Execução CI 49893221687
+
+Preparação, hashes dos arquivos originais e teste `--check` em Docker: PASS. A regressão Harbor falhou antes de iniciar o agente: a imagem Python slim não continha Git, exigido para reproduzir o estado inicial observado. Corrigido para usar a mesma imagem Node Bookworm pinada já validada pelo transporte local, com Git e Python3 verificados antes da execução. Não houve inferência real ou resultado de qualidade. A revisão também protege `/profile` e `/codefree-bin` com política externa Nomos read-only (defesa adicional por hook, não isolamento OS) e emite stats no mesmo comando após execução normal.

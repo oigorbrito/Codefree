@@ -34,12 +34,10 @@ async def main(harbor_source, runtime, latitude):
                         .replace("needs a fix", "last[1] = end")
                         .replace("fixed by target", "last[1] = Math.max(last[1], end)"))
     # Preserve the original three task files and git baseline, matching the failed local run.
-    (env_dir / "Dockerfile").write_text("""FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS node
-FROM python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
+    (env_dir / "Dockerfile").write_text("""FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
 WORKDIR /workspace
 COPY workspace/ /workspace/
-RUN node --version && git --version && git init -q && git add . && git -c user.name=Benchmark -c user.email=benchmark@localhost -c commit.gpgsign=false commit -qm baseline
+RUN node --version && python3 --version && git --version && git init -q && git add . && git -c user.name=Benchmark -c user.email=benchmark@localhost -c commit.gpgsign=false commit -qm baseline
 RUN if node --test --test-reporter=spec; then echo 'Unexpected baseline pass'; exit 1; fi
 COPY provider.py entrypoint.sh /fixture/
 ENTRYPOINT ["sh", "/fixture/entrypoint.sh"]

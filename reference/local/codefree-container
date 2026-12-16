@@ -41,6 +41,9 @@ if [[ "$mode" == run ]]; then
 fi
 docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image"
 temp="$(mktemp -d)"
+# External, read-only Nomos policy: agent tool calls must not target the shared profile or binaries.
+printf '%s\n' '{"protected_paths":["/profile","/codefree-bin"]}' > "$temp/policy.json"
+chmod 644 "$temp/policy.json"
 trap 'if [[ -s "$temp/cid" ]]; then docker rm -f "$(cat "$temp/cid")" >/dev/null 2>&1 || :; fi; rm -rf -- "$temp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -50,6 +53,8 @@ args=(--rm --init --cidfile "$temp/cid" --platform linux/amd64 --user "$(id -u):
       --mount "type=bind,src=$workspace,dst=/workspace"
       --mount "type=bind,src=$bin,dst=/codefree-bin,readonly"
       --mount "type=bind,src=$profile,dst=/profile"
+      --mount "type=bind,src=$temp/policy.json,dst=/etc/nomos/policy.json,readonly"
+      --env NOMOS_CONTAINER_POLICY_FILE=/etc/nomos/policy.json
       --workdir /workspace --env HOME=/profile/home
       --env XDG_CONFIG_HOME=/profile/config --env XDG_DATA_HOME=/profile/data
       --env XDG_STATE_HOME=/profile/state --env XDG_CACHE_HOME=/profile/cache
@@ -83,7 +88,13 @@ else
         console.log("Active OpenAI OAuth credential verified (no secret printed)");
       }catch{console.error("Active OpenAI OAuth credential required; refusing inference.");process.exitCode=1;}});
     '"'"'
-    exec opencode run --standalone --auto --model openai/gpt-6-luna -- "$1"
+    start="$(date +%s%3N)"
+    run_rc=0
+    opencode run --standalone --auto --model openai/gpt-6-luna -- "$1" || run_rc=$?
+    end="$(date +%s%3N)"
+    printf "CODEFREE_MODEL_RUN wall_ms=%s exit=%s\n" "$((end-start))" "$run_rc"
+    opencode --standalone stats --project . --full || printf "Stats unavailable\n" >&2
+    exit "$run_rc"
   ' -- "$4" || rc=$?
   END="$(date +%s%3N)"
   printf 'CODEFREE_CONTAINER wall_ms=%s exit=%s\n' "$((END-START))" "$rc"
