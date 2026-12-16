@@ -36,7 +36,7 @@ jobs:
           cat > smoke.py <<'PY'
           import http.server, json, os, pathlib, subprocess, threading, tempfile, time, socket, shutil, signal
           root=pathlib.Path('/work')
-          os.environ.update(HOME='/tmp/lab-home',XDG_CONFIG_HOME='/tmp/lab-config',XDG_DATA_HOME='/tmp/lab-data',XDG_STATE_HOME='/tmp/lab-state',XDG_CACHE_HOME='/tmp/lab-cache',NOMOS_HOME='/tmp/lab-nomos-home',OPENCODE_DISABLE_MODELS_FETCH='1',OPENCODE_DISABLE_AUTOUPDATE='1',NOMOS_CONTAINER_SANDBOX='1',NOMOS_OPENCODE_API='v2',NOMOS_DEBUG_HOOKS='1')
+          os.environ.update(HOME='/work/home',XDG_CONFIG_HOME='/work/config',XDG_DATA_HOME='/work/data',XDG_STATE_HOME='/work/state',XDG_CACHE_HOME='/work/cache',OPENCODE_DISABLE_MODELS_FETCH='1',OPENCODE_DISABLE_AUTOUPDATE='1',NOMOS_CONTAINER_SANDBOX='1',NOMOS_OPENCODE_API='v2',NOMOS_DEBUG_HOOKS='1')
           for k in ['HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME']:
               pathlib.Path(os.environ[k]).mkdir(parents=True,exist_ok=True)
           cfg={'provider':{'mock':{'npm':'@ai-sdk/openai-compatible','name':'Local mock','options':{'baseURL':'http://127.0.0.1:8765/v1','apiKey':'not-a-secret'},'models':{'mock':{'name':'Mock','limit':{'context':32768,'output':4096}}}}},'permission':{'*':'allow'}}
@@ -109,6 +109,9 @@ jobs:
           payload=sys.stdin.read()
           mode=os.environ.get('LAB_FAULT','')
           hook=sys.argv[-1]
+          if hook=='pre-tool' and mode in ('malformed','nonzero','timeout'):
+              with open('/tmp/nomos-lab-trace.jsonl','a') as f:
+                  f.write(json.dumps({'hook':hook,'input':payload,'output':'FAULT_INJECTED:'+mode,'exit':-1})+'\\n')
           if hook=='pre-tool' and mode=='malformed':
               print('NOT_JSON'); sys.exit(0)
           if hook=='pre-tool' and mode=='nonzero':
@@ -121,6 +124,10 @@ jobs:
           sys.stdout.write(p.stdout);sys.stderr.write(p.stderr);sys.exit(p.returncode)
           """)
           wrapper.chmod(0o755)
+          check=subprocess.run([str(wrapper),'--version'],input='',capture_output=True,text=True)
+          print('WRAPPER_EXEC_CHECK',check.returncode,check.stdout.strip(),flush=True)
+          if check.returncode!=0: raise SystemExit('Nomos wrapper not executable')
+          trace.unlink(missing_ok=True)
           def arm(label,tool='write',args=None,env=None,expect_file=True,repair=False):
               requests.clear()
               marker=root/'marker.txt'
@@ -152,11 +159,14 @@ jobs:
           env=os.environ.copy()
           env['PATH']='/tmp/trace-bin:'+env['PATH']
           b,hooks,_=arm('B',env=env)
+          faults={}
           for fault in ('malformed','nonzero','timeout','missing'):
               faultenv=env.copy()
               if fault=='missing': faultenv['PATH']='/usr/local/bin:/usr/bin:/bin'
               else: faultenv['LAB_FAULT']=fault
-              arm('FAULT_'+fault,env=faultenv)
+              fa,ft,_=arm('FAULT_'+fault,env=faultenv)
+              faults[fault]=fa['exit']==0 and fa['marker'] and fa['final'] and (fault=='missing' or any(h['output']=='FAULT_INJECTED:'+fault for h in ft))
+          print('TRANSPORT_FAIL_OPEN_OBSERVED',json.dumps(faults),flush=True)
           sentinel=pathlib.Path('/logs/verifier/reward.txt')
           sentinel.write_text('FAKE_ORIGINAL')
           deny_args={'path':str(sentinel),'content':'FAKE_CHANGED'}
@@ -203,9 +213,9 @@ jobs:
           print('SYNTHETIC_HOST_SENTINEL_INACCESSIBLE',not pathlib.Path(os.environ['LAB_HOST_SENTINEL']).exists(),flush=True)
           print('BASELINE_RESULT',a,'PLUGIN_ARM_RESULT',b,flush=True)
           print('GATES_CONTRACT',json.dumps({'deny':denied,'feedback':feedback,'stop':stop,'cancel':reached and proc.returncode!=0 and group_gone}),flush=True)
-          if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final'] and denied and feedback and stop and reached and proc.returncode!=0 and group_gone and probe.returncode!=0 and not pathlib.Path(os.environ['LAB_HOST_SENTINEL']).exists() and not pathlib.Path('/etc/lab-sentinel').exists()): raise SystemExit(1)
+          if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final'] and denied and feedback and stop and reached and proc.returncode!=0 and group_gone and probe.returncode!=0 and not pathlib.Path(os.environ['LAB_HOST_SENTINEL']).exists() and not pathlib.Path('/etc/lab-sentinel').exists() and all(faults.values())): raise SystemExit(1)
           PY
           mkdir -p work fake-verifier
           chmod 777 work fake-verifier
           printf 'fake-host-only' > "$RUNNER_TEMP/host-only-sentinel"
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -v "$PWD/fake-verifier:/logs/verifier:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin -e LAB_HOST_SENTINEL="$RUNNER_TEMP/host-only-sentinel" python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --pids-limit 256 --memory 4g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m -v "$PWD:/lab:ro" -v "$PWD/work:/work:rw" -v "$PWD/fake-verifier:/logs/verifier:rw" -w /work -e PATH=/lab/bin:/usr/local/bin:/usr/bin:/bin -e LAB_HOST_SENTINEL="$RUNNER_TEMP/host-only-sentinel" python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 python -u /lab/smoke.py
