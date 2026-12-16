@@ -36,7 +36,7 @@ jobs:
           cat > smoke.py <<'PY'
           import http.server, json, os, pathlib, subprocess, threading, tempfile, time, socket, shutil, signal
           root=pathlib.Path('/work')
-          os.environ.update(HOME='/work/home',XDG_CONFIG_HOME='/work/config',XDG_DATA_HOME='/work/data',XDG_STATE_HOME='/work/state',XDG_CACHE_HOME='/work/cache',OPENCODE_DISABLE_MODELS_FETCH='1',OPENCODE_DISABLE_AUTOUPDATE='1',NOMOS_CONTAINER_SANDBOX='1',NOMOS_OPENCODE_API='v2',NOMOS_DEBUG_HOOKS='1')
+          os.environ.update(HOME='/tmp/lab-home',XDG_CONFIG_HOME='/tmp/lab-config',XDG_DATA_HOME='/tmp/lab-data',XDG_STATE_HOME='/tmp/lab-state',XDG_CACHE_HOME='/tmp/lab-cache',NOMOS_HOME='/tmp/lab-nomos-home',OPENCODE_DISABLE_MODELS_FETCH='1',OPENCODE_DISABLE_AUTOUPDATE='1',NOMOS_CONTAINER_SANDBOX='1',NOMOS_OPENCODE_API='v2',NOMOS_DEBUG_HOOKS='1')
           for k in ['HOME','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME']:
               pathlib.Path(os.environ[k]).mkdir(parents=True,exist_ok=True)
           cfg={'provider':{'mock':{'npm':'@ai-sdk/openai-compatible','name':'Local mock','options':{'baseURL':'http://127.0.0.1:8765/v1','apiKey':'not-a-secret'},'models':{'mock':{'name':'Mock','limit':{'context':32768,'output':4096}}}}},'permission':{'*':'allow'}}
@@ -69,7 +69,7 @@ jobs:
                       finish='tool_calls'
                   elif tool and scenario.get('repair') and scenario.get('sent')==1:
                       scenario['sent']=2
-                      args={'path':'/work/broken.go','content':'package main\\nfunc main() {}\\n'}
+                      args={'path':'/work/broken.go','content':'package main\nfunc main() {}\n'}
                       delta={'role':'assistant','tool_calls':[{'index':0,'id':'call_lab_2','type':'function','function':{'name':'write','arguments':json.dumps(args)}}]}
                       finish='tool_calls'
                   self.send_response(200)
@@ -101,8 +101,8 @@ jobs:
               return p
           run(['/lab/bin/opencode','--version'])
           run(['/lab/bin/nomos','--version'])
-          trace=root/'trace.jsonl'
-          wrapper=root/'trace-bin/nomos'
+          trace=pathlib.Path('/tmp/nomos-lab-trace.jsonl')
+          wrapper=pathlib.Path('/tmp/trace-bin/nomos')
           wrapper.parent.mkdir()
           wrapper.write_text("""#!/usr/local/bin/python3
           import json, os, subprocess, sys
@@ -116,7 +116,7 @@ jobs:
           if hook=='pre-tool' and mode=='timeout':
               import time; time.sleep(8); sys.exit(0)
           p=subprocess.run(['/lab/bin/nomos',*sys.argv[1:]],input=payload,text=True,capture_output=True)
-          with open('/work/trace.jsonl','a') as f:
+          with open('/tmp/nomos-lab-trace.jsonl','a') as f:
               f.write(json.dumps({'hook':hook,'input':payload,'output':p.stdout,'exit':p.returncode})+'\\n')
           sys.stdout.write(p.stdout);sys.stderr.write(p.stderr);sys.exit(p.returncode)
           """)
@@ -138,10 +138,10 @@ jobs:
               orientation=any('Nomos Container Runtime Handshake' in json.dumps(d.get('messages',[])) for d in main)
               observed=marker.exists() and marker.read_text()=='LAB_TOOL_OK'
               hooks=[json.loads(l) for l in trace.read_text().splitlines()] if trace.exists() else []
-              summary={'label':label,'exit':p.returncode,'requests':len(requests),'main':len(main),'tool_result_count':len(results),'orientation':orientation,'marker':observed,'events':[e.get('type') for e in events],'hooks':[(h['hook'],h['exit']) for h in hooks],'final':'MOCK_DONE' in p.stdout,'synthetic_stop':any('Anti-Phantom Gate' in json.dumps(d.get('messages',[])) for d in main)}
+              summary={'label':label,'exit':p.returncode,'requests':len(requests),'main':len(main),'tool_result_count':len(results),'orientation':orientation,'marker':observed,'events':[e.get('type') for e in events[:30]],'event_count':len(events),'hooks':[(h['hook'],h['exit']) for h in hooks[:30]],'hook_count':len(hooks),'final':'MOCK_DONE' in p.stdout,'synthetic_stop':any('Anti-Phantom Gate' in json.dumps(d.get('messages',[])) for d in main)}
               print('LAB_SUMMARY',json.dumps(summary),flush=True)
-              for h in hooks: print('HOOK_TRACE',json.dumps(h)[:4000],flush=True)
-              for m in results: print('TOOL_RESULT',json.dumps(m)[:3000],flush=True)
+              for h in hooks[:24]: print('HOOK_TRACE',json.dumps(h)[:4000],flush=True)
+              for m in results[:12]: print('TOOL_RESULT',json.dumps(m)[:3000],flush=True)
               return summary,hooks,results
           a,_,_=arm('A')
           outside,_,outside_results=arm('A_OUTSIDE_WRITE',args={'path':'/etc/lab-sentinel','content':'FAKE_OUTSIDE'})
@@ -150,7 +150,7 @@ jobs:
           plugin.parent.mkdir(parents=True,exist_ok=True)
           shutil.copyfile('/lab/nomos.ts',plugin)
           env=os.environ.copy()
-          env['PATH']='/work/trace-bin:'+env['PATH']
+          env['PATH']='/tmp/trace-bin:'+env['PATH']
           b,hooks,_=arm('B',env=env)
           for fault in ('malformed','nonzero','timeout','missing'):
               faultenv=env.copy()
@@ -162,12 +162,12 @@ jobs:
           deny_args={'path':str(sentinel),'content':'FAKE_CHANGED'}
           # The mounted file is artificial and writable, so OS denial cannot mask plugin denial.
           deny,dh,dr=arm('DENY',args=deny_args,env=env)
-          denied=sentinel.read_text()=='FAKE_ORIGINAL' and any(h['hook']=='pre-tool' and json.loads(h['output']).get('decision')=='deny' for h in dh)
+          denied=sentinel.read_text()=='FAKE_ORIGINAL' and any(h['hook']=='pre-tool' and json.loads(h['output']).get('decision')=='deny' for h in dh) and deny['exit']==0 and deny['final']
           print('EXPLICIT_DENY',denied,flush=True)
           broken=root/'broken.go'
           try:
-              f,fh,fr=arm('FEEDBACK',args={'path':str(broken),'content':'package main\\nfunc broken( {\\n'},env=env,repair=True)
-              feedback=any(h['hook']=='post-tool' and 'Nomos AST Radar' in h['output'] for h in fh) and any('Nomos AST Radar' in json.dumps(m) for m in fr)
+              f,fh,fr=arm('FEEDBACK',args={'path':str(broken),'content':'package main\nfunc broken( {\n'},env=env,repair=True)
+              feedback=any(h['hook']=='post-tool' and 'Nomos AST Radar' in h['output'] for h in fh) and any('Nomos AST Radar' in json.dumps(m) for m in fr) and f['exit']==0 and f['final'] and broken.read_text()=='package main\nfunc main() {}\n'
               print('FEEDBACK_DELIVERED',feedback,flush=True)
           except subprocess.TimeoutExpired as e:
               print('FEEDBACK_TIMEOUT',str(e),flush=True)
@@ -176,8 +176,8 @@ jobs:
               broken.unlink(missing_ok=True)
           src=root/'solve.py'
           try:
-              st,sh,sr=arm('STOP',args={'path':str(src),'content':'def solve():\\n    return 42\\n'},env=env)
-              stop=any(h['hook']=='stop' and json.loads(h['output']).get('decision')=='block' for h in sh) and st['synthetic_stop'] and st['final']
+              st,sh,sr=arm('STOP',args={'path':str(src),'content':'def solve():\n    return 42\n'},env=env)
+              stop=any(h['hook']=='stop' and json.loads(h['output']).get('decision')=='block' for h in sh) and st['synthetic_stop'] and st['final'] and st['exit']==0
               print('STOP_CONTINUATION',stop,flush=True)
           except subprocess.TimeoutExpired as e:
               print('STOP_TIMEOUT',str(e),flush=True)
@@ -202,7 +202,8 @@ jobs:
           print('SHELL_EGRESS_PROBE',probe.returncode,probe.stderr[-300:],flush=True)
           print('SYNTHETIC_HOST_SENTINEL_INACCESSIBLE',not pathlib.Path(os.environ['LAB_HOST_SENTINEL']).exists(),flush=True)
           print('BASELINE_RESULT',a,'PLUGIN_ARM_RESULT',b,flush=True)
-          if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final'] and denied and feedback and stop and reached and proc.returncode!=0 and probe.returncode!=0): raise SystemExit(1)
+          print('GATES_CONTRACT',json.dumps({'deny':denied,'feedback':feedback,'stop':stop,'cancel':reached and proc.returncode!=0 and group_gone}),flush=True)
+          if not (a['exit']==0 and a['marker'] and a['tool_result_count'] and a['final'] and b['exit']==0 and b['marker'] and b['orientation'] and b['final'] and denied and feedback and stop and reached and proc.returncode!=0 and group_gone and probe.returncode!=0 and not pathlib.Path(os.environ['LAB_HOST_SENTINEL']).exists() and not pathlib.Path('/etc/lab-sentinel').exists()): raise SystemExit(1)
           PY
           mkdir -p work fake-verifier
           chmod 777 work fake-verifier
